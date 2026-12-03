@@ -1,4 +1,5 @@
-/* Curated climate and air data (manual). No live APIs. Values are only included when manually recorded with an "as of" date and source.
+/* Curated climate and air data (manual). The app can optionally fetch a modelled snapshot from
+   Open-Meteo, but it is always labelled as non-official and is never mixed into this curated file.
    If a destination is missing or a field is null, treat it as "not available" and use existing rule-based advice. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -7,7 +8,7 @@
   "use strict";
   return {
     asOf: "2026-11-13",
-    sourceNote: "Manual curated snapshot. Update by editing climate.js with dated, sourced values. No live AQI or weather APIs are used.",
+    sourceNote: "Manual curated snapshot. Update by editing climate.js with dated, sourced values. Optional live values are fetched separately from Open-Meteo and labelled as modelled, not official.",
     cpcb: {
       name: "CPCB National Air Quality Index (India)",
       source: "Central Pollution Control Board, National Air Quality Index",

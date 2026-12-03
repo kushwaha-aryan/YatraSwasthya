@@ -38,6 +38,8 @@
       seen: {}, emergency: {},
       brief: {},
       eval: { scores: {} },
+      official: { fetchedAt: "", items: [] },
+      journal: {},
       onboarded: false, settings: {}, v: 3,
     };
   }
@@ -77,6 +79,10 @@
     ["vacc", "checks", "seen", "emergency", "notif", "brief"].forEach((k) => { if (!S[k] || typeof S[k] !== "object") S[k] = {}; });
     if (!S.eval || typeof S.eval !== "object") S.eval = { scores: {} };
     if (!S.eval.scores || typeof S.eval.scores !== "object") S.eval.scores = {};
+    if (!S.official || typeof S.official !== "object") S.official = { fetchedAt: "", items: [] };
+    if (!Array.isArray(S.official.items)) S.official.items = [];
+    if (!S.journal || typeof S.journal !== "object") S.journal = {};
+    Object.keys(S.journal).forEach((k) => { if (!Array.isArray(S.journal[k])) S.journal[k] = []; });
     S.v = 3;
   }
   migrate();
@@ -100,13 +106,15 @@
   function download(name, mime, text) {
     const blob = new Blob([text], { type: mime });
     try { const f = new File([blob], name, { type: mime }); if (navigator.canShare && navigator.canShare({ files: [f] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) { navigator.share({ files: [f], title: name }).catch(() => {}); return; } } catch (e) { /* fall through */ }
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    const a = document.createElement("a"); a.download = name;
+    try { a.href = URL.createObjectURL(blob); } catch (e) { a.href = "data:" + mime + ";charset=utf-8," + encodeURIComponent(text); }
+    document.body.appendChild(a); a.click(); setTimeout(() => { try { if (/^blob:/.test(a.href)) URL.revokeObjectURL(a.href); } catch (e) { /* ignore */ } a.remove(); }, 500);
   }
   async function share(title, text) {
     if (navigator.share) { try { await navigator.share({ title, text }); return; } catch (e) { if (e && e.name === "AbortError") return; } }
     copy(text);
   }
-  const ui = { tab: "home", tripView: "list", wiz: null, risksFilter: "all", alertsFilter: "all", vaccineFilter: "yf", centreQ: "", hideDefence: true, cState: null, cCity: null, showRaw: {}, brief: null, briefState: null, eval: null };
+  const ui = { tab: "home", tripView: "list", wiz: null, risksFilter: "all", alertsFilter: "all", vaccineFilter: "yf", centreQ: "", hideDefence: true, cState: null, cCity: null, showRaw: {}, brief: null, briefState: null, eval: null, docs: null, climateFetch: null, climateFetchError: "", officialLoading: false, officialError: "", ask: "", askResults: null, jdraft: null };
 
   const trip = () => S.trips.find((t) => t.id === S.active) || S.trips[0];
 
@@ -380,7 +388,7 @@
     t ? ["open-sub", "checklist", QI.list, "Checklist"] : ["me-sub-go", "vguide", QI.list, "Vaccine guide"],
     ["tab", "centres", QI.pin, "Centres"],
     ["open-sub", "emergency", QI.sos, "Emergency"],
-    t ? ["open-sub", "brief", QI.card, "Health brief"] : ["tab", "alerts", ICON.bell, "Alerts"],
+    t ? ["open-sub", "brief", QI.card, "Health brief"] : ["me-sub-go", "assistant", ICON.chat, "Ask"],
   ].map(([a, v, ic, l]) => `<button class="q" data-act="${a}" ${a === "tab" ? `data-tab="${v}"` : a === "open-sub" ? `data-sub="${v}" data-id="${t ? t.id : ""}"` : a === "me-sub-go" ? `data-v="${v}"` : ""}><span class="qi">${ic}</span><span>${l}</span></button>`).join("")}</div>`;
   function viewHome() {
     const t = trip();
@@ -497,7 +505,24 @@
       ${rec.length ? `<div class="li"><div><div class="row">${lbl("recommended")}</div><p class="small" style="margin-top:4px">${esc(rec.join(", "))}</p></div></div>` : ""}
       ${malaria.length ? `<div class="li"><div><div class="row">${lbl("endemic")}<b class="small">Malaria prevention</b></div><p class="small" style="margin-top:4px">${esc(malaria[0].prevent)}</p></div></div>` : ""}
       <div class="li"><div><div class="row">${lbl("routine")}</div><p class="small" style="margin-top:4px">Check routine vaccines are up to date.</p></div></div></div></section>`;
+    const nxCh = S.checks[t.id] || {};
+    const nx = pr.items.filter((i) => !nxCh[i.id] && i.due).sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : 0));
+    const late = nx.filter((i) => i.due < today());
+    const soon = nx.filter((i) => i.due >= today()).slice(0, 3);
+    const show = late.concat(soon).slice(0, 3);
+    h += `<section class="card ${late.length ? "warn" : ""}"><div class="spread"><h3>Next actions</h3><button class="linkbtn small" data-act="sub" data-sub="checklist">Checklist</button></div>
+      <p class="small" style="margin-top:6px">${late.length ? `<b>${late.length} item${late.length === 1 ? " is" : "s are"} past the ideal date.</b> Short-notice plans are common: do these now, because it is often not too late.` : `${pr.done} of ${pr.total} done.${soon.length ? " Do the next ones in order; each leaves time for the step after it." : ""}`}</p>
+      ${show.length ? `<div class="list" style="margin-top:6px">${show.map((i) => `<div class="li"><div class="stack" style="gap:2px"><span class="small">${esc(i.text)}</span><span class="tiny num ${i.due < today() ? "" : "muted"}" ${i.due < today() ? 'style="color:var(--warn)"' : ""}><b>${i.due < today() ? "Do now" : "By " + esc(fmt(i.due))}</b>${i.due < today() ? " · ideal date was " + esc(fmt(i.due)) : ""}</span>${i.why ? `<span class="tiny muted">${esc(i.why)}</span>` : ""}</div></div>`).join("")}</div>` : `<p class="small muted" style="margin-top:6px">Nothing dated and undone.</p>`}
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-act="sub" data-sub="checklist">Open checklist</button><button class="btn sm ghost" data-act="ics">Add dates to calendar</button></div></section>`;
     h += `<section class="card ${live.length ? "warn" : ""}"><div class="spread"><h3>Outbreaks and alerts</h3><button class="linkbtn small" data-act="sub" data-sub="talerts">Details</button></div>${a.alerts.length ? `<div class="list">${a.alerts.map((x) => `<div class="li"><div style="width:100%"><div class="spread">${lbl(x.type)}<span class="tiny muted num">as of ${fmt(x.asOf)}</span></div><p class="small" style="margin-top:4px"><b>${esc(x.disease)}</b>: ${esc(x.scope)}</p></div></div>`).join("")}</div>` : `<p class="small" style="margin-top:6px">No verified alerts in this app as of ${fmt(C.checkedOn)}.</p>`}<p class="tiny muted" style="margin-top:8px">No alert does not mean no risk. See Disease risks.</p></section>`;
+    const back = daysUntil(t.ret), postWatch = back < 0 && back >= -28;
+    if (postWatch) {
+      const J = journalFor(t.id);
+      h += `<section class="card"><div class="spread"><h3>After your return</h3><span class="tiny muted num">day ${Math.abs(back)} back</span></div>
+        <p class="small" style="margin-top:6px">Some travel infections start days to weeks after you get home. For 3 weeks after return, see a doctor the same day if you develop fever, rash, diarrhoea that lasts, or yellow eyes, and say which countries you visited.</p>
+        <div class="row" style="margin-top:8px"><button class="btn sm" data-act="me-sub-go" data-v="assistant">Open health journal</button><button class="btn sm ghost" data-act="assistant-summary">Visit summary</button></div>
+        <p class="tiny muted" style="margin-top:8px">${J.length ? `${J.length} journal entr${J.length === 1 ? "y" : "ies"} saved on this device.` : "No journal entries for this trip yet."} This is a prompt to get care, not a diagnosis.</p></section>`;
+    }
     h += `<section class="card rec"><div class="spread"><h3>Personal Health Brief</h3><button class="linkbtn small" data-act="sub" data-sub="brief">Open</button></div><p class="small muted" style="margin-top:6px">Get a grounded, personal brief using your trip, optional health details, and manual climate and air inputs. Health details stay in this browser only.</p><div class="row" style="margin-top:10px"><button class="btn sm" data-act="sub" data-sub="brief">Open health brief</button></div></section>`;
     const tiles = [["reqs", "Requirements", `${a.entry.length + a.must.filter((m) => m.kind !== "yf-entry").length} rules`], ["vaccines", "Vaccines", `${a.vaccines.length} cards`], ["risks", "Disease risks", `${a.risks.length} risks`], ["talerts", "Alerts", `${a.alerts.length} for this trip`], ["centres", "Centres near you", `${esc(S.profile.city || S.profile.state)}`], ["checklist", "Checklist", `${pr.done} of ${pr.total} done`], ["timeline", "Timeline", "8 weeks to return"], ["brief", "Health brief", "Personal + climate"], ["card", "Health card", "Show at clinic"], ["emergency", "Emergency", "Missions and contacts"]];
     h += `<div class="tiles">${tiles.map(([k, l, s]) => `<button class="tile" data-act="${k === "centres" ? "trip-centres" : "sub"}" data-sub="${k}"><span class="t">${l}</span><span class="s">${s}</span></button>`).join("")}</div>`;
@@ -705,6 +730,16 @@
     if (v > 500) return "Severe";
     return null;
   }
+  function usAqiCategory(aqi) {
+    if (aqi == null || aqi === "" || !Number.isFinite(Number(aqi))) return null;
+    const v = Number(aqi);
+    if (v <= 50) return "Good";
+    if (v <= 100) return "Moderate";
+    if (v <= 150) return "Unhealthy for sensitive groups";
+    if (v <= 200) return "Unhealthy";
+    if (v <= 300) return "Very unhealthy";
+    return "Hazardous";
+  }
   function heatBand(tempC, humidityPct, heatCategory) {
     const hc = String(heatCategory || "").toLowerCase();
     if (/very high|extreme|severe/.test(hc)) return "Very high";
@@ -775,11 +810,13 @@
     const aqi = (aqiRaw == null || aqiRaw === "") ? null : Number(aqiRaw);
     const pm25Raw = c.pm25;
     const pm25 = (pm25Raw == null || pm25Raw === "") ? null : Number(pm25Raw);
-    const indian = isIndianContext(trip, c);
+    const scaleTxt = String(c.scale || "");
+    const externalScale = /us\s*aqi|\bepa\b|open-meteo|european\s*aqi|\bcams\b/i.test(scaleTxt);
+    const indian = isIndianContext(trip, c) && !externalScale;
     let aqiPts = 0; let aqiCat = c.aqiCategory || null; let scaleNote = "";
     if (aqi != null && Number.isFinite(aqi)) {
       if (indian) { aqiCat = cpcbCategory(aqi) || aqiCat; scaleNote = "CPCB AQI"; }
-      else { scaleNote = c.scale ? String(c.scale) : "Scale/source not verified in this app"; }
+      else { aqiCat = c.aqiCategory || (externalScale ? usAqiCategory(aqi) : aqiCat); scaleNote = scaleTxt || "Scale/source not verified in this app"; }
       const cat = String(aqiCat || "").toLowerCase();
       if (/severe/.test(cat)) aqiPts = 4;
       else if (/very poor/.test(cat)) aqiPts = 3;
@@ -928,6 +965,12 @@
     };
   }
 
+  function officialContextForBrief() {
+    const o = S.official || {};
+    const items = (Array.isArray(o.items) ? o.items : []).slice(0, 10).map((x) => ({ title: String(x.title || "").slice(0, 160), date: String(x.date || "").slice(0, 30), url: String(x.url || "").slice(0, 300), summary: String(x.summary || "").slice(0, 260) })).filter((x) => x.title);
+    return items.length ? { fetchedAt: String(o.fetchedAt || "").slice(0, 30), source: "WHO Disease Outbreak News (auto-fetched; not app-verified)", items } : null;
+  }
+
   function renderScoreBreakdown(score) {
     if (!score) return "";
     return '<div class="card tight"><div class="spread"><h3>Climate/air vulnerability score</h3><span class="lbl ' + (score.band === "Very high" || score.band === "High" ? "lbl-alert" : score.band === "Moderate" ? "lbl-consider" : "lbl-recommended") + '">' + esc(score.band) + ' · ' + score.total + ' pts</span></div>'
@@ -987,12 +1030,17 @@
       + '<label class="f" for="bh-med">Medicines<textarea id="bh-med" rows="2" data-on="brief" data-k="medicines" data-tid="' + esc(t.id) + '" placeholder="Medicine names (no doses needed)">' + esc(b.medicines || "") + '</textarea></label>'
       + '<div class="row" style="flex-wrap:nowrap"><label class="f" style="flex:1" for="bh-age">Age group<select id="bh-age" data-on="brief" data-k="ageGroup" data-tid="' + esc(t.id) + '">' + [["infant","Under 9 months"],["child","Child"],["adult","18-59"],["senior","60+"]].map(([k,l]) => '<option value="' + k + '" ' + (inp.ageGroup===k?"selected":"") + '>' + l + '</option>').join("") + '</select></label><label class="f" style="flex:1" for="bh-preg">Pregnancy<select id="bh-preg" data-on="brief" data-k="pregnant" data-tid="' + esc(t.id) + '"><option value="no" ' + (!inp.pregnant?"selected":"") + '>No / not stated</option><option value="yes" ' + (inp.pregnant?"selected":"") + '>Yes or possible</option></select></label></div>'
       + '<div class="row" style="flex-wrap:nowrap"><label class="f" style="flex:1" for="bh-food">Food style<input id="bh-food" type="text" data-on="brief" data-k="foodStyle" data-tid="' + esc(t.id) + '" value="' + esc(b.foodStyle || "") + '" placeholder="e.g. street food, hotel"></label><label class="f" style="flex:1" for="bh-stay">Stay style<input id="bh-stay" type="text" data-on="brief" data-k="stayStyle" data-tid="' + esc(t.id) + '" value="' + esc(b.stayStyle || "") + '" placeholder="e.g. city, rural, camping"></label></div>'
+      + '<div class="row" style="margin-top:2px"><button class="btn ghost sm" data-act="go-docs">Import from a document</button><span class="tiny muted" style="flex:1">Optional: passport, vaccination certificate or prescription. Read on this device only; you confirm what is added.</span></div>'
       + '</div></div>';
 
-    h += '<div class="card"><h3>Climate and air exposure (manual / curated)</h3>'
-      + '<p class="small muted" style="margin-top:6px">No live AQI or weather APIs are used. Enter values manually or use curated data if available. If unavailable, the app will show "not available" and use existing rule-based advice.</p>';
+    h += '<div class="card"><h3>Climate and air exposure (manual, curated or optional live)</h3>'
+      + '<p class="small muted" style="margin-top:6px">Enter values manually, use curated data if available, or fetch a modelled snapshot. Live values are optional, clearly labelled as non-official, and can be edited. If values are unavailable, the app shows "not available" and keeps the existing rule-based advice.</p>';
     if (curated) h += '<div class="notice" style="margin-top:8px"><b>Curated snapshot:</b> ' + esc(curated.label || "") + '. ' + esc(curated.note || "") + ' <span class="tiny muted">As of ' + esc(curated.asOf || "n/a") + ' | ' + esc(curated.source || "") + '</span></div>';
     else h += '<p class="tiny muted" style="margin-top:8px">Curated snapshot for this destination: not available.</p>';
+    const fetching = ui.climateFetch && ui.climateFetch.tripId === t.id;
+    h += '<div class="row" style="margin-top:10px"><button class="btn sm" data-act="climate-fetch" data-id="' + esc(t.id) + '" ' + (fetching ? "disabled" : "") + '>' + (fetching ? "Fetching..." : "Fetch current weather and air") + '</button><a class="btn sm ghost" href="https://open-meteo.com/" target="_blank" rel="noopener">About the source</a></div>'
+      + '<p class="tiny muted" style="margin-top:6px">Optional. Uses Open-Meteo (weather) and CAMS air quality. This is modelled convenience data, <b>not</b> an official CPCB/IMD/government reading, and it is approximate for the place name. Values are saved with the trip and can be edited or replaced. If the source is unavailable, the app keeps manual values and says so.</p>';
+    if (ui.climateFetchError) h += '<div class="banner warn" style="margin-top:10px"><b>Live values not fetched</b><span>' + esc(ui.climateFetchError) + '</span></div>';
     const symSel = Array.isArray(inp.climate.symptoms) ? inp.climate.symptoms : [];
     h += '<div class="stack" style="margin-top:10px">'
       + '<div class="row" style="flex-wrap:nowrap"><label class="f" style="flex:1" for="bh-aqi">AQI<input id="bh-aqi" type="text" inputmode="numeric" data-on="brief" data-k="climate.aqi" data-tid="' + esc(t.id) + '" value="' + esc(inp.climate.aqi == null ? "" : inp.climate.aqi) + '" placeholder="e.g. 180"></label><label class="f" style="flex:1" for="bh-pm">PM2.5<input id="bh-pm" type="text" inputmode="decimal" data-on="brief" data-k="climate.pm25" data-tid="' + esc(t.id) + '" value="' + esc(inp.climate.pm25 == null ? "" : inp.climate.pm25) + '" placeholder="e.g. 90"></label></div>'
@@ -1009,6 +1057,8 @@
     h += renderScoreBreakdown(score);
     h += '<div class="row"><button class="btn" data-act="brief-generate" data-id="' + esc(t.id) + '" ' + (st.status === "loading" ? "disabled" : "") + '>' + (st.status === "loading" ? "Generating..." : "Generate personal health brief") + '</button><button class="btn ghost" data-act="brief-rule" data-id="' + esc(t.id) + '">Show rule-based brief</button><button class="btn ghost" data-act="brief-clear" data-id="' + esc(t.id) + '">Clear my details</button></div>';
     h += '<p class="tiny muted">Tap <b>Generate personal health brief</b> to create an AI brief grounded in app destination data (structured JSON). If a doctor or pharmacist review is needed, the brief will clearly warn you to use the <b>rule-based brief</b> and consult a real doctor. No doses or medicine start/stop/change advice is provided.</p>';
+    const off = S.official || {};
+    if (Array.isArray(off.items) && off.items.length) h += '<p class="tiny muted">WHO context attached: ' + off.items.length + ' auto-fetched item(s)' + (off.fetchedAt ? ' from ' + esc(fmt(String(off.fetchedAt).slice(0, 10))) : '') + '. Context only; not app-verified.</p>';
     if (resultHtml) h += '<div class="section-title"><h2>Brief</h2></div><div class="stack">' + resultHtml + '</div>';
     return h + '</div>';
   }
@@ -1028,7 +1078,7 @@
     try {
       const a = assess(t);
       const context = buildBriefContext(t, inp, a);
-      const resp = await fetch("/api/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...inp, trip: { countries: a.stops.map((s) => s.c.name), dates: t.depart + " to " + t.ret, regions: a.stops.flatMap((s) => s.regions || []), type: t.type || "" }, context }) });
+      const resp = await fetch("/api/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...inp, trip: { countries: a.stops.map((s) => s.c.name), dates: t.depart + " to " + t.ret, regions: a.stops.flatMap((s) => s.regions || []), type: t.type || "" }, context, officialContext: officialContextForBrief() }) });
       let data = null;
       try { data = await resp.json(); } catch (_) { data = null; }
       if (!resp.ok || !data || data.ok !== true || !data.brief) {
@@ -1241,6 +1291,19 @@
   }
 
   /* --- alerts tab --- */
+  function officialSourcesCard() {
+    const o = S.official || {};
+    const items = Array.isArray(o.items) ? o.items : [];
+    let h = '<div class="card"><h3>Official source watch (context only)</h3>';
+    h += '<p class="small muted" style="margin-top:6px">Downloads the latest WHO Disease Outbreak News items and keeps them as context only. They are not checked by this app, do not change any alert or rule, and never override the curated snapshot. Open the links to read the original notice.</p>';
+    h += '<div class="row" style="margin-top:10px"><button class="btn sm" data-act="official-fetch" ' + (ui.officialLoading ? "disabled" : "") + '>' + (ui.officialLoading ? "Checking WHO..." : "Check WHO now") + '</button><a class="btn sm ghost" href="https://www.who.int/emergencies/disease-outbreak-news" target="_blank" rel="noopener">Open WHO</a></div>';
+    if (ui.officialError) h += '<div class="banner warn" style="margin-top:10px"><b>Could not check WHO</b><span>' + esc(ui.officialError) + '</span></div>';
+    if (o.fetchedAt) h += '<p class="tiny muted num" style="margin-top:8px">Fetched ' + esc(fmt(String(o.fetchedAt).slice(0, 10))) + ' from WHO. Context only, not app-verified.</p>';
+    if (items.length) h += '<div class="list" style="margin-top:6px">' + items.map((x) => '<div class="li"><div class="stack" style="gap:3px"><a class="small" href="' + esc(x.url || "https://www.who.int/emergencies/disease-outbreak-news") + '" target="_blank" rel="noopener"><b>' + esc(x.title || "") + '</b></a><span class="tiny muted num">' + esc(x.date ? fmt(String(x.date).slice(0, 10)) : "Date not stated") + ' · WHO</span>' + (x.summary ? '<span class="tiny muted">' + esc(x.summary) + '</span>' : '') + '</div></div>').join("") + '</div>';
+    else if (!ui.officialLoading) h += '<p class="tiny muted" style="margin-top:8px">No WHO items downloaded yet. The curated alerts above remain the app\'s verified snapshot.</p>';
+    return h + '</div>';
+  }
+
   function viewAlerts() {
     if (ui.alertsSub === "notif") return viewNotif();
     const ids = new Set([...C.alerts.map((a) => a.country), ...Object.keys(D.whoPolio)]);
@@ -1253,6 +1316,7 @@
       <div class="chips">${[["all", "All"], ["followed", "Followed"], ["outbreak", "Outbreaks"], ["alert", "Health alerts"]].map(([k, l]) => `<button class="chip" aria-pressed="${ui.alertsFilter === k}" data-act="af" data-v="${k}">${l}</button>`).join("")}</div>
       <p class="small muted">Followed: ${S.followed.length ? S.followed.map((id) => `<button class="chip" data-act="unfollow" data-id="${id}" aria-label="Stop following ${esc(cname(id))}">${esc(cname(id))} ×</button>`).join(" ") : "none"}</p>
       <p class="notice"><b>Outbreak reported</b> means a health authority has confirmed cases. <b>Health alert</b> covers advisories, screening rules and polio listings. An empty list does not mean zero risk.</p>`;
+    h += officialSourcesCard();
     h += all.map((a) => alertCard(a, false)).join("") || `<p class="notice">No verified alerts in this view as of ${fmt(C.checkedOn)}.</p>`;
     return h + `</div>` + disclaimer;
   }
@@ -1280,10 +1344,12 @@
     if (ui.meSub === "data") return viewData();
     if (ui.meSub === "vguide") return viewGuide();
     if (ui.meSub === "evaluate") return viewEvaluate();
+    if (ui.meSub === "docs") return viewDocs();
+    if (ui.meSub === "assistant") return viewAssistant();
     const P = S.profile, F = P.flags || {};
     let h = appbar("Me") + `<div class="stack"><div class="card"><h3>Profile</h3><div class="stack" style="margin-top:10px"><label class="f" for="ms">Home state<select id="ms" data-on="prof" data-k="state">${`<option value="" ${P.state ? "" : "selected"}>Choose your state</option>` + ALL_STATES.map((s) => `<option ${s === P.state ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label><label class="f" for="mc">Home city<input id="mc" type="text" value="${esc(P.city)}" data-on="prof" data-k="city"></label><div><p class="small" style="font-weight:500;margin-bottom:6px">Age group</p><div class="chips">${[["infant", "Under 9 months"], ["child", "Child"], ["adult", "18–59"], ["senior", "60+"]].map(([k, l]) => `<button class="chip" aria-pressed="${P.age === k}" data-act="prof-age" data-v="${k}">${l}</button>`).join("")}</div></div></div></div>
       <div class="card"><h3>Things your doctor should know</h3><p class="tiny muted">Optional. Stored only on this device. Adds discussion flags; never changes what is required.</p>${DOCFLAGS.map(([k, l]) => `<label class="toggle" for="mf-${k}"><span class="small">${l}</span><input class="switch" type="checkbox" id="mf-${k}" ${F[k] ? "checked" : ""} data-on="pflag" data-k="${k}"></label>`).join("")}</div>
-      <div class="menu"><button data-act="me-sub" data-v="settings"><span class="mi">${ICON.gear}</span><span><b>Settings</b><span class="tiny muted">Theme, text size, colour, start screen, dates</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="vguide"><span class="mi">${ICON.box.replace("M21 7", "M21 7")}</span><span><b>Travel vaccine guide</b><span class="tiny muted">Schedules, doses, routes, contraindications</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="evaluate"><span class="mi">${QI.list}</span><span><b>Evaluate (prototype)</b><span class="tiny muted">Compare rule-based and AI brief on 14 profiles</span></span><span class="chev">&rsaquo;</span></button><button data-act="go-notif"><span class="mi">${ICON.bell}</span><span><b>Notifications and updates</b><span class="tiny muted">Choose what you hear about</span></span><span class="chev">›</span></button><button data-act="install"><span class="mi">${ICON.phone}</span><span><b>${standalone() ? "Installed on this device" : "Install as an app"}</b><span class="tiny muted">${standalone() ? "Opens full screen and works offline" : "Home-screen icon, full screen, works offline"}</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="data"><span class="mi">${ICON.box}</span><span><b>Backup and data</b><span class="tiny muted">Export, restore or reset this device's data</span></span><span class="chev">›</span></button></div>
+      <div class="menu"><button data-act="me-sub" data-v="settings"><span class="mi">${ICON.gear}</span><span><b>Settings</b><span class="tiny muted">Theme, text size, colour, start screen, dates</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="vguide"><span class="mi">${ICON.box.replace("M21 7", "M21 7")}</span><span><b>Travel vaccine guide</b><span class="tiny muted">Schedules, doses, routes, contraindications</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="docs"><span class="mi">${ICON.phone}</span><span><b>Travel documents</b><span class="tiny muted">Read a passport, certificate or prescription on this device</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="assistant"><span class="mi">${ICON.chat}</span><span><b>Ask and journal</b><span class="tiny muted">Search app sources, keep a health log, build a visit summary</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="evaluate"><span class="mi">${QI.list}</span><span><b>Evaluate (prototype)</b><span class="tiny muted">Compare rule-based and AI brief on 14 profiles</span></span><span class="chev">&rsaquo;</span></button><button data-act="go-notif"><span class="mi">${ICON.bell}</span><span><b>Notifications and updates</b><span class="tiny muted">Choose what you hear about</span></span><span class="chev">›</span></button><button data-act="install"><span class="mi">${ICON.phone}</span><span><b>${standalone() ? "Installed on this device" : "Install as an app"}</b><span class="tiny muted">${standalone() ? "Opens full screen and works offline" : "Home-screen icon, full screen, works offline"}</span></span><span class="chev">›</span></button><button data-act="me-sub" data-v="data"><span class="mi">${ICON.box}</span><span><b>Backup and data</b><span class="tiny muted">Export, restore or reset this device's data</span></span><span class="chev">›</span></button></div>
       <div class="section-title"><h2>Knowledge base</h2><span class="tiny muted">${Object.keys(C.sources).length} sources</span></div><p class="small muted">Every rule and recommendation in the app traces to one of these. International law first, then WHO, CDC and India's own authorities.</p>${[["law", "International Health Regulations (IHR)"], ["who", "World Health Organization"], ["cdc", "US CDC"], ["india", "India: MoHFW and Government institutes"], ["mea", "Ministry of External Affairs and Indian missions"], ["other-gov", "Other national travel-health agencies"], ["dest", "Destination governments and official services"]].map(([g, gname]) => { const list = Object.entries(C.sources).filter(([, s]) => s.group === g); return list.length ? `<details class="grp" ${g === "law" ? "open" : ""}><summary><span>${gname}</span><span class="small muted num">${list.length}</span></summary><div class="list" style="padding-bottom:10px">${list.map(([id, s]) => `<div class="li"><div class="stack" style="gap:4px"><span class="small"><b>${esc(s.pub)}</b>: ${esc(s.title)}</span><div class="row">${srcChip(id)}<span class="tiny muted">${s.tier === 1 ? "Official primary" : s.tier === 2 ? "Official (other government) or peer-reviewed" : "Media report of an official update"}</span></div></div></div>`).join("")}</div></details>` : ""; }).join("")}
       <div class="card"><h3>About this app</h3><p class="small" style="margin-top:6px">A prototype. Entry rules come from WHO's 2022 country list (the latest complete edition), India's rules from MoHFW, centres from the MoHFW register, outbreaks from WHO, CDC and the Kenya Ministry of Health, and detailed destination packs (Kenya, UAE, Saudi Arabia including Hajj and Umrah, Thailand, UK, USA, Singapore, Malaysia, Nepal, Sri Lanka, Indonesia, Australia, Canada) from CDC, NaTHNaC, the Saudi Ministry of Health and each country's official emergency services. Indian mission numbers come from MEA's emergency list. Every claim shows its source and date. Where something cannot be verified, the app says so.</p><p class="small" style="margin-top:6px"><b>Privacy:</b> no account, no tracking. Trips, health flags and reports stay in this browser.</p></div>
       </div>` + disclaimer;
@@ -1296,6 +1362,7 @@
     phone: `<svg viewBox="0 0 24 24"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 3v13h10V5zm5 14.2a1 1 0 1 0 0 .1z"/></svg>`,
     box: `<svg viewBox="0 0 24 24"><path d="M21 7 12 2 3 7v10l9 5 9-5zM12 4.3 18.6 8 12 11.7 5.4 8zM5 9.7l6 3.4v6.6l-6-3.4zm8 10v-6.6l6-3.4v6.6z"/></svg>`,
     plus: `<svg viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg>`,
+    chat: `<svg viewBox="0 0 24 24"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2zm2 4v2h12V7zm0 4v2h8v-2z"/></svg>`,
   };
   const fab = () => `<button class="fab" data-act="new-trip" aria-label="Plan a new trip">${ICON.plus}<span>New trip</span></button>`;
   const seg = (k, opts) => `<div class="seg wide" role="group">${opts.map(([v, l]) => `<button data-act="set" data-k="${k}" data-v="${v}" aria-pressed="${S.settings[k] === v}">${l}</button>`).join("")}</div>`;
@@ -1346,6 +1413,159 @@
     return h + `</div>` + disclaimer;
   }
   const guideList = (list) => list.map((v) => `<details class="grp vg" id="vg-${v.key}" ${ui.gOpen === v.key ? "open" : ""}><summary><span>${esc(v.name)}</span><span class="tiny muted">${esc(v.options.length > 1 ? v.options.length + " options" : v.options[0][3])}</span></summary><div style="padding-bottom:12px">${vaccineDetail(v)}</div></details>`).join("") || `<p class="notice">No vaccine matches that search.</p>`;
+
+  function viewDocs() {
+    const t = trip();
+    const d = ui.docs || { status: "idle" };
+    const AGE_LBL = { infant: "Under 9 months", child: "Child", adult: "18–59", senior: "60+" };
+    let h = appbar("Travel documents", "me-back") + '<div class="stack">';
+    h += '<p class="notice"><b>Browser-only.</b> The file is read on this device with pdf.js (PDF text) or Tesseract.js (image OCR), loaded from a CDN only when you upload. The file itself is never uploaded or stored by this app. Passport and ID numbers are never read or saved. Everything found is a <b>suggestion for you to check</b>, not verified information.</p>';
+    h += '<div class="card"><h3>Upload a document</h3><p class="small muted" style="margin-top:6px">Passport (image or PDF) for name and date of birth. Vaccination certificate for vaccine names and dates. Prescription for possible medicine names. Best results: a flat, sharp, well-lit photo or a text-based PDF.</p>'
+      + '<label class="f" for="docfile" style="margin-top:10px">Choose a file (PDF or image, up to 15 MB)<input id="docfile" type="file" accept="application/pdf,image/*" data-on="docfile"></label></div>';
+    if (d.status === "reading") {
+      h += '<div class="card"><h3>Reading on this device...</h3><progress id="docprog" max="1" value="' + Number(d.progress || 0) + '" style="width:100%;margin-top:10px"></progress><p class="tiny muted" id="docpct" style="margin-top:6px">' + Math.round((d.progress || 0) * 100) + '% · Large scans can take a minute. Keep this tab open.</p></div>';
+    }
+    if (d.status === "error") {
+      h += '<div class="banner warn" style="flex-direction:column;gap:4px"><b>Could not read that file</b><span>' + esc(d.error || "Unknown error") + '</span></div>';
+    }
+    if (d.status === "done" && d.result) {
+      const r = d.result, pk = d.pick || { vacc: {}, med: {}, cond: {} };
+      const typeLbl = { passport: "Passport-like document", vaccination: "Vaccination certificate", prescription: "Prescription", document: "Document" }[r.type] || "Document";
+      const dchk = [];
+      dchk.push([r.name ? "Name found" : "Name not found", !!r.name]);
+      dchk.push([r.dob ? "Date of birth found" : "Date of birth not found", !!r.dob]);
+      if (r.vaccines.length) { const wd = r.vaccines.filter((v) => v.date).length; dchk.push(["Vaccine dates: " + wd + " of " + r.vaccines.length, wd === r.vaccines.length]); }
+      h += '<div class="card"><div class="spread"><h3>What was found</h3><span class="lbl lbl-consider">best effort</span></div>'
+        + '<p class="tiny muted" style="margin-top:4px">' + esc(typeLbl) + ' · ' + esc(r.fileName || "file") + ' · ' + r.charCount + ' characters read. Check every item before adding it.</p>'
+        + '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' + dchk.map(([txt, ok]) => '<span class="lbl ' + (ok ? "lbl-notreq" : "lbl-consider") + '">' + esc(txt) + '</span>').join("") + '</div>'
+        + (r.type === "vaccination" ? '<p class="notice" style="margin-top:10px"><b>Certificate check (by eye).</b> For a yellow-fever certificate (ICVP), confirm the vaccine name, date, batch, the doctor\'s signature and the official stamp. This app cannot verify a stamp or signature, and a photo is not proof of vaccination. Carry the original.</p>' : '');
+      if (r.name) h += '<div class="li" style="margin-top:10px"><div class="stack" style="gap:2px"><b class="small">Name on document</b><span class="small">' + esc(r.name) + '</span><span class="tiny muted">Not saved by the app. Use Copy only if you need it.</span></div><button class="btn sm ghost" data-act="copy" data-text="' + esc(r.name) + '">Copy</button></div>';
+      if (r.dob) h += '<div class="li" style="margin-top:6px"><div class="stack" style="gap:2px"><b class="small">Date of birth</b><span class="small num">' + esc(fmt(r.dob)) + '</span><span class="tiny muted">Suggested age group: ' + esc(AGE_LBL[r.ageGroup] || "not available") + '. Check that the date was read correctly.</span></div>' + (r.ageGroup ? '<button class="btn sm ghost" data-act="docs-apply-age">Use age group</button>' : '') + '</div>';
+      if (r.vaccines.length) {
+        h += '<div class="section-title" style="margin-top:12px"><h2>Possible vaccinations</h2><span class="tiny muted">' + r.vaccines.length + '</span></div><p class="tiny muted">Matched by name. Dates are the nearest date on the same page and may be wrong. Nothing is added until you tap the button below.</p><div class="stack" style="gap:6px;margin-top:6px">'
+          + r.vaccines.map((v, i) => '<label class="toggle" for="dpv-' + i + '"><span><span class="small">' + esc(v.name) + '</span><br><span class="tiny muted">' + (v.date ? 'Possible date ' + esc(fmt(v.date)) : 'Date not found') + '</span></span><input class="switch" type="checkbox" id="dpv-' + i + '" ' + (pk.vacc && pk.vacc[i] !== false ? "checked" : "") + ' data-on="doc-pick" data-kind="vacc" data-i="' + i + '"></label>').join("") + '</div>'
+          + (t ? '<button class="btn sm" style="margin-top:8px" data-act="docs-apply-vacc">Add selected to this trip\'s vaccine record</button>' : '<p class="tiny muted" style="margin-top:8px">Plan a trip to save these to its vaccine record.</p>');
+      }
+      if (r.medicines.length || r.conditions.length) {
+        h += '<div class="section-title" style="margin-top:12px"><h2>Possible health details</h2></div><p class="tiny muted">Prescription and letter text is easy to misread. These are not applied automatically.</p><div class="stack" style="gap:6px;margin-top:6px">';
+        r.conditions.forEach((c, i) => { h += '<label class="toggle" for="dpc-' + i + '"><span class="small">Condition: ' + esc(c) + '</span><input class="switch" type="checkbox" id="dpc-' + i + '" ' + (pk.cond && pk.cond[i] ? "checked" : "") + ' data-on="doc-pick" data-kind="cond" data-i="' + i + '"></label>'; });
+        r.medicines.forEach((m, i) => { h += '<label class="toggle" for="dpm-' + i + '"><span class="small">Possible medicine: ' + esc(m) + '</span><input class="switch" type="checkbox" id="dpm-' + i + '" ' + (pk.med && pk.med[i] ? "checked" : "") + ' data-on="doc-pick" data-kind="med" data-i="' + i + '"></label>'; });
+        h += '</div>';
+        if (t) h += '<button class="btn sm" style="margin-top:8px" data-act="docs-apply-details">Add selected to this trip\'s health details</button>';
+        else h += '<p class="tiny muted" style="margin-top:8px">Plan a trip to add these to its health details.</p>';
+      }
+      if (!r.name && !r.dob && !r.vaccines.length && !r.medicines.length && !r.conditions.length) h += '<p class="notice" style="margin-top:10px">Text was read, but no name, date or vaccine was recognised. Open the raw text below, or enter details manually.</p>';
+      h += '<details style="margin-top:12px"><summary class="small">Raw text (check for errors)</summary><pre class="tiny" style="white-space:pre-wrap;word-break:break-word;margin-top:8px;max-height:260px;overflow:auto">' + esc(String(r.text || "").slice(0, 4000)) + (String(r.text || "").length > 4000 ? "\n[truncated]" : "") + '</pre></details>'
+        + '<div class="row" style="margin-top:10px"><button class="btn ghost sm" data-act="docs-clear">Clear extracted text</button></div></div>';
+    }
+    h += '<p class="tiny muted">If a reading library cannot load (offline or blocked), the app says so and you can still enter details manually. Nothing here is medical advice or proof of vaccination: carry your original certificates.</p>';
+    return h + '</div>' + disclaimer;
+  }
+
+  /* ---------- assistant: offline answers, journal, visit summary ---------- */
+  const JOURNAL_SYMPTOMS = [["fever", "Fever"], ["chills", "Chills or sweats"], ["diarrhoea", "Diarrhoea"], ["vomit", "Vomiting"], ["rash", "Rash"], ["breath", "Difficulty breathing"], ["chest", "Chest pain"], ["headache", "Severe headache"], ["jaundice", "Yellow eyes or dark urine"], ["blood", "Blood in stool or urine"], ["bite", "Animal bite or scratch"], ["confusion", "Confusion"]];
+  const JSYM = Object.fromEntries(JOURNAL_SYMPTOMS);
+
+  function journalFor(tid) { S.journal[tid] = Array.isArray(S.journal[tid]) ? S.journal[tid] : []; return S.journal[tid]; }
+  function ensureJdraft(tid) {
+    if (!ui.jdraft || ui.jdraft.tripId !== tid) ui.jdraft = { tripId: tid, date: today(), sym: [], note: "" };
+    if (!Array.isArray(ui.jdraft.sym)) ui.jdraft.sym = [];
+    return ui.jdraft;
+  }
+  function journalFlags(sym) {
+    const has = (k) => (sym || []).indexOf(k) >= 0;
+    const out = [];
+    if (has("breath") || has("chest") || has("confusion")) out.push({ level: "req", text: "Difficulty breathing, chest pain or confusion needs emergency care now. Call local emergency services." });
+    if (has("bite")) out.push({ level: "warn", text: "Any animal bite or scratch needs medical care the same day, even if the animal looked healthy. Rabies is prevented, not treated later." });
+    if (has("jaundice") || has("blood")) out.push({ level: "warn", text: "Yellow eyes, dark urine or blood in stool or urine needs a doctor promptly." });
+    if (has("fever")) out.push({ level: "warn", text: "Fever during or after travel to a malaria area needs a doctor the same day. Say where you travelled." });
+    if (has("diarrhoea") || has("vomit")) out.push({ level: "info", text: "Watch for dehydration: very little urine, dizziness, or not keeping fluids down means seek care." });
+    return out;
+  }
+
+  function askSearch(q) {
+    const terms = String(q || "").toLowerCase().split(/\s+/).map((s) => s.trim()).filter((s) => s.length > 1);
+    if (!terms.length) return [];
+    const hit = (blob) => { const t = String(blob || "").toLowerCase(); return terms.every((x) => t.includes(x)); };
+    const out = [];
+    (C.vaccineRef || []).forEach((v) => {
+      const blob = [v.name, v.type, v.who, v.timing, v.india, (v.options || []).map((o) => o.join(" ")).join(" "), (v.contra || []).join(" "), (v.caution || []).join(" ")].join(" ");
+      if (!hit(blob)) return;
+      out.push({ kind: "vaccine", title: (v.name || "Vaccine") + " vaccine", body: v.timing || "", extra: (v.caution || [])[0] || v.who || "", meta: v.india || "", srcs: (v.srcs || []).slice(0, 3) });
+    });
+    (C.alerts || []).forEach((x) => {
+      if (!hit([x.disease, x.status, x.summary, x.scope, x.officialLevel, x.india, (x.todo || []).join(" ")].join(" "))) return;
+      out.push({ kind: "alert", title: x.disease || "Alert", body: x.scope || x.status || "", extra: (x.todo || [])[0] || x.summary || "", meta: "App snapshot as of " + (x.asOf || "date not stated"), srcs: (x.sources || []).slice(0, 3) });
+    });
+    Object.keys(C.packs || {}).forEach((ctry) => {
+      (C.packs[ctry].risks || []).forEach((r) => {
+        if (!hit([r.name, r.where, r.prevent, r.scope].join(" "))) return;
+        out.push({ kind: "risk", title: (r.name || "Risk") + " in " + cname(ctry), body: r.where || "", extra: r.prevent || "", meta: "", srcs: [r.src].filter(Boolean) });
+      });
+    });
+    ((C.govClinics || []).concat(D.centres || [])).forEach((c) => {
+      if (!hit([c.name, c.city, c.state, c.where, c.offers, c.days, c.time].join(" "))) return;
+      const gov = (C.govClinics || []).some((g) => g.name === c.name);
+      out.push({ kind: "centre", title: c.name || "Clinic", body: [c.where, c.city, c.state].filter(Boolean).join(", "), extra: c.offers || "", meta: c.phone || "", srcs: [c.src || (gov ? "" : "mohfw-yfvc")].filter(Boolean) });
+    });
+    const seen = {}; const picked = [];
+    out.forEach((r) => { seen[r.kind] = seen[r.kind] || 0; if (seen[r.kind] >= 4) return; seen[r.kind] += 1; picked.push(r); });
+    return picked.slice(0, 10);
+  }
+
+  function askResultsHtml(q) {
+    const query = String(q || "").trim();
+    if (query.length < 2) return '<p class="tiny muted">Type at least two characters, or tap a topic. Answers come only from sources already stored in this app.</p>';
+    const res = askSearch(query);
+    if (!res.length) return '<div class="banner warn" style="flex-direction:column;gap:4px"><b>No stored answer found</b><span>Try a vaccine name, a disease, or a city for a clinic. The app will not guess beyond its dated sources.</span></div>';
+    return '<div class="stack" style="gap:8px">' + res.map((r) => '<div class="li"><div class="stack" style="gap:3px;width:100%"><b class="small">' + esc(r.title) + '</b>'
+      + (r.body ? '<span class="small">' + esc(r.body) + '</span>' : '')
+      + (r.extra ? '<span class="tiny muted">' + esc(r.extra) + '</span>' : '')
+      + (r.meta ? '<span class="tiny muted num">' + esc(r.meta) + '</span>' : '')
+      + '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:2px">' + (r.srcs || []).map((s) => srcChip(s)).join("") + '<span class="tiny muted">' + (r.kind === "vaccine" ? "Vaccine guide" : r.kind === "alert" ? "Curated alert" : r.kind === "risk" ? "Destination risk guide" : "Verified centre") + '</span></div>'
+      + '</div></div>').join("") + '</div>';
+  }
+
+  function journalCard(t) {
+    if (!t) return '<div class="card"><h3>Health journal</h3><p class="small muted" style="margin-top:6px">Plan a trip to keep a dated log during and after travel.</p></div>';
+    const d = ensureJdraft(t.id), list = journalFor(t.id);
+    let h = '<div class="card"><div class="spread"><h3>Health journal</h3><span class="tiny muted">' + list.length + ' entr' + (list.length === 1 ? "y" : "ies") + '</span></div>'
+      + '<p class="small muted" style="margin-top:6px">Your own dated notes, kept in this browser. The app flags red-flag symptoms and tells you to seek care; it does not diagnose. Useful after return, when a fever or rash needs a doctor\'s attention.</p>'
+      + '<div class="row" style="flex-wrap:nowrap;margin-top:10px"><label class="f" style="flex:1" for="jdate">Date<input id="jdate" type="date" data-on="jdate" value="' + esc(d.date || today()) + '"></label></div>'
+      + '<div class="stack" style="gap:6px;margin-top:8px">' + JOURNAL_SYMPTOMS.map(([k, l]) => '<label class="toggle" for="js-' + k + '"><span class="small">' + esc(l) + '</span><input class="switch" type="checkbox" id="js-' + k + '" ' + (d.sym.indexOf(k) >= 0 ? "checked" : "") + ' data-on="jsym" data-k="' + k + '"></label>').join("") + '</div>'
+      + '<label class="f" for="jnote" style="margin-top:8px">Short note (optional)<textarea id="jnote" rows="2" data-on="jnote" placeholder="e.g. tap water, mosquito bites, medicine taken as prescribed">' + esc(d.note || "") + '</textarea></label>'
+      + '<button class="btn sm" style="margin-top:8px" data-act="journal-add">Add journal entry</button>';
+    if (list.length) {
+      h += '<div class="section-title" style="margin-top:14px"><h2>Entries</h2></div><div class="stack" style="gap:8px">' + list.slice(0, 20).map((e) => {
+        const flags = e.flags && e.flags.length ? e.flags : journalFlags(e.sym || []);
+        const sym = (e.sym || []).map((k) => JSYM[k]).filter(Boolean);
+        return '<div class="li"><div class="stack" style="gap:4px;width:100%"><div class="spread"><b class="small num">' + esc(fmt(e.date)) + '</b><button class="linkbtn tiny" data-act="journal-del" data-id="' + esc(e.id) + '">Delete</button></div>'
+          + (sym.length ? '<span class="small">' + esc(sym.join(", ")) + '</span>' : '<span class="tiny muted">No symptoms ticked</span>')
+          + (e.note ? '<span class="tiny muted">' + esc(e.note) + '</span>' : '')
+          + flags.map((f) => '<div class="banner ' + (f.level === "req" ? "req" : f.level === "warn" ? "warn" : "") + '" style="margin-top:4px"><span class="small">' + esc(f.text) + '</span></div>').join("")
+          + '</div></div>';
+      }).join("") + '</div>';
+    } else {
+      h += '<p class="tiny muted" style="margin-top:10px">No entries yet.</p>';
+    }
+    return h + '</div>';
+  }
+
+  function viewAssistant() {
+    const t = trip();
+    let h = appbar("Ask and journal", "me-back") + '<div class="stack">';
+    h += '<p class="notice"><b>Two helpers that work on this device.</b> Ask searches the vaccine, alert and centre information already stored in the app. The journal keeps your own dated notes and points out red-flag symptoms. Neither is a chatbot diagnosis, and neither gives doses or treatment advice.</p>';
+    h += '<div class="card"><h3>Ask the app</h3><p class="small muted" style="margin-top:6px">Type a topic or a city. Answers are excerpts from the app\'s dated sources, not generated text.</p>'
+      + '<label class="f" for="askq" style="margin-top:10px">Your question<input id="askq" type="text" data-on="ask" value="' + esc(ui.ask || "") + '" placeholder="e.g. yellow fever certificate"></label>'
+      + '<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">' + ["Yellow fever", "Malaria", "Rabies", "Typhoid", "Meningococcal", "Hepatitis A", "Dengue"].map((x) => '<button class="btn sm ghost" data-act="ask-chip" data-q="' + esc(x) + '">' + esc(x) + '</button>').join("") + '</div>'
+      + '<div class="row" style="margin-top:8px"><button class="btn sm ghost" data-act="ask-voice" id="askMic" ' + ((window.SpeechRecognition || window.webkitSpeechRecognition) ? "" : "hidden") + '>Speak instead</button><button class="btn sm ghost" data-act="ask-clear">Clear</button></div>'
+      + '<div id="askResults" style="margin-top:10px">' + askResultsHtml(ui.ask) + '</div></div>';
+    h += '<div class="card"><h3>Guided health check</h3><p class="small muted" style="margin-top:6px">A structured set of questions (conditions, medicines, allergies, pregnancy, age group, heat and air). It fills this trip\'s Health brief so the rule-based plan and the AI brief can personalise. You can review and clear every answer.</p><div class="row" style="margin-top:10px"><button class="btn sm" data-act="go-brief">' + (t ? "Open the guided questions" : "Plan a trip first") + '</button></div></div>';
+    h += '<div class="card"><h3>Visit summary</h3><p class="small muted" style="margin-top:6px">A clean summary to read to a doctor or copy for your records: trip dates, legal requirements, vaccines and recorded status, destination risks, alerts, the personal details you entered, and journal entries.</p><div class="row" style="margin-top:10px"><button class="btn sm" data-act="assistant-summary" ' + (t ? "" : "disabled") + '>Create summary</button><button class="btn sm ghost" data-act="ics" ' + (t ? "" : "disabled") + '>Add dates to calendar</button></div></div>';
+    h += journalCard(t);
+    h += '<p class="tiny muted">Red-flag messages are prompts to seek care, not an assessment of your illness. In an emergency, call local emergency services first. Community or "other travellers" statistics are not shown because this app has no real user data; inventing them would be misleading.</p>';
+    return h + '</div>' + disclaimer;
+  }
 
   function viewData() {
     let h = appbar("Backup and data", "me-back") + `<div class="stack">`;
@@ -1398,6 +1618,7 @@
     const ev = [];
     a.must.forEach((m, i) => ev.push({ d: m.due, t: "Deadline: " + m.title, x: m.body || "Legal requirement for this trip." , id: "m" + i }));
     ms.forEach((m, i) => { if (m.items.length) ev.push({ d: m.date, t: m.title + " (" + tripTitle(t) + ")", x: m.items.map((it) => "- " + it.text).join("\n"), id: "t" + i }); });
+    ev.push({ d: addDays(t.ret, 21), t: "Travel health: end of 3-week fever watch", x: "During the 3 weeks after returning from " + tripTitle(t) + ", fever, rash, ongoing diarrhoea or yellow eyes needs a doctor the same day. Say where you travelled.\nFrom YatraSwasthya. Information only; not medical advice.", id: "postwatch" });
     const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//YatraSwasthya//Travel health//EN", "CALSCALE:GREGORIAN"];
     ev.forEach((e) => L.push("BEGIN:VEVENT", `UID:${t.id}-${e.id}@yatraswasthya`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${d8(e.d)}`, `DTEND;VALUE=DATE:${d8(addDays(e.d, 1))}`, `SUMMARY:${escI(e.t)}`, `DESCRIPTION:${escI(e.x + "\nFrom YatraSwasthya. Information only; confirm with your doctor.")}`, "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT9H", `DESCRIPTION:${escI(e.t)}`, "END:VALARM", "END:VEVENT"));
     L.push("END:VCALENDAR");
@@ -1426,10 +1647,107 @@
     L.push("", "VACCINES:"); a.vaccines.forEach((v) => L.push(`- ${v.name} [${v.labels.map((l) => LABEL[l]).join(", ")}]${V[v.key] ? " - my status: " + V[v.key] : ""}`));
     L.push("", "RISKS:"); a.risks.filter((r) => r.country).forEach((r) => L.push(`- ${r.name} (${cname(r.country)}): ${r.prevent}`));
     L.push("", "ALERTS:"); a.alerts.length ? a.alerts.forEach((x) => L.push(`- ${cname(x.country)}: ${x.disease}, ${x.status} (as of ${fmt(x.asOf)})`)) : L.push("- None verified");
+    const B = briefStore(t.id), pers = [];
+    if (B.conditions) pers.push("Conditions: " + splitLines(B.conditions).join(", "));
+    if (B.medicines) pers.push("Medicines: " + splitLines(B.medicines).join(", "));
+    if (B.allergies) pers.push("Allergies: " + splitLines(B.allergies).join(", "));
+    const ag = (B.last && B.ageGroup) || (S.profileSet && S.profile.age) || "";
+    if (ag) pers.push("Age group: " + ({ infant: "under 9 months", child: "child", adult: "18-59", senior: "60+" }[ag] || ag));
+    if (B.pregnant) pers.push("Pregnancy: yes or possible");
+    if (pers.length) L.push("", "PERSONAL DETAILS (entered by the traveller; check each one):", ...pers.map((x) => "- " + x));
+    const J = journalFor(t.id);
+    if (J.length) {
+      L.push("", "HEALTH JOURNAL (the traveller's own notes; not a diagnosis):");
+      J.slice(0, 14).forEach((e) => L.push(`- ${fmt(e.date)}: ${(e.sym || []).map((k) => JSYM[k]).filter(Boolean).join(", ") || "note only"}${e.note ? " - " + e.note : ""}`));
+    }
     L.push("", `Sources: WHO, MoHFW, CDC. Checked ${fmt(C.checkedOn)}. Information only; not medical advice.`);
     return L.join("\n");
   }
   async function copy(text) { try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (e) { openSheet(`<h2 id="sheetTitle">Copy this text</h2><textarea style="margin-top:12px;height:280px" readonly>${esc(text)}</textarea>`); } }
+
+  /* ---------- browser-only document extraction ---------- */
+  async function runDocExtract(file) {
+    if (!window.DOCS) { ui.docs = { status: "error", error: "The document reader did not load. Check your connection or enter details manually." }; render(); return; }
+    ui.docs = { status: "reading", progress: 0.02, fileName: file.name || "document" };
+    render();
+    try {
+      const result = await window.DOCS.extract(file, (p) => {
+        const v = Math.max(0.02, Math.min(1, Number(p) || 0));
+        if (ui.docs) ui.docs.progress = v;
+        const bar = document.getElementById("docprog");
+        if (bar) bar.value = v;
+        const pct = document.getElementById("docpct");
+        if (pct) pct.textContent = Math.round(v * 100) + "% · Large scans can take a minute. Keep this tab open.";
+      });
+      ui.docs = { status: "done", result, pick: { vacc: {}, med: {}, cond: {} } };
+      render();
+      toast("Document read on this device. Check what was found.");
+    } catch (e) {
+      ui.docs = { status: "error", error: String((e && e.message) || e || "Unknown error") };
+      render();
+    }
+  }
+
+  /* ---------- optional live climate/air snapshot (Open-Meteo, modelled) ---------- */
+  async function fetchLiveClimate(t) {
+    if (!window.LIVE) { ui.climateFetchError = "The live weather module did not load."; render(); return; }
+    const b = briefStore(t.id);
+    const first = (t.stops && t.stops[0]) || {};
+    const rawPlace = String(b.climate.place || S.profile.city || ((first.regions || [])[0]) || cname(first.country) || "").trim();
+    // Use only the first comma-separated part as the search query; a saved label may read "Delhi, NCT, India".
+    const place = rawPlace.split(",")[0].trim();
+    if (!place) { ui.climateFetchError = "Add a place label or your home city first, then fetch."; render(); return; }
+    ui.climateFetch = { tripId: t.id }; ui.climateFetchError = ""; render();
+    try {
+      const live = await window.LIVE.climateFor(place);
+      const gotAir = live.aqi != null || live.pm25 != null;
+      const gotWeather = live.tempC != null || live.humidityPct != null;
+      if (gotWeather) {
+        b.climate.tempC = live.tempC != null ? live.tempC : "";
+        b.climate.humidityPct = live.humidityPct != null ? live.humidityPct : "";
+        b.climate.heatCategory = "";
+      }
+      if (gotAir) {
+        b.climate.aqi = live.aqi != null ? live.aqi : "";
+        b.climate.pm25 = live.pm25 != null ? live.pm25 : "";
+        b.climate.aqiCategory = live.aqiCategory || "";
+        b.climate.scale = live.scale || "US AQI (EPA)";
+      } else {
+        // Do not attach an old AQI to a new source label.
+        b.climate.aqi = ""; b.climate.pm25 = ""; b.climate.aqiCategory = ""; b.climate.scale = "";
+      }
+      const parts = [];
+      if (gotWeather) parts.push("Open-Meteo weather forecast");
+      if (gotAir) parts.push("CAMS air quality");
+      b.climate.source = parts.join(" + ") + " (modelled; not an official government source)";
+      b.climate.asOf = live.asOf || today();
+      b.climate.place = live.place || place;
+      save();
+      ui.climateFetchError = (live.notes || []).join(" ") + (gotWeather ? " Heat category is derived from the fetched temperature and humidity." : "");
+      toast("Snapshot fetched from Open-Meteo (modelled). Review before generating the brief.");
+    } catch (e) {
+      ui.climateFetchError = String((e && e.message) || e || "Live values unavailable.");
+    }
+    ui.climateFetch = null; render();
+  }
+
+  /* ---------- WHO context download (context only) ---------- */
+  async function fetchOfficialSources() {
+    ui.officialLoading = true; ui.officialError = ""; render();
+    try {
+      const resp = await fetch("/api/official-sources?refresh=1", { headers: { Accept: "application/json" } });
+      const ct = String(resp.headers.get("content-type") || "");
+      if (!ct.includes("application/json")) throw new Error("This feature needs the Node server (local or Render). Static hosting cannot download WHO items.");
+      let data = null; try { data = await resp.json(); } catch (_) {}
+      if (!resp.ok || !data || data.ok !== true) throw new Error((data && data.error) || "WHO request failed. Try again later.");
+      S.official = { fetchedAt: String(data.fetchedAt || ""), items: (Array.isArray(data.items) ? data.items : []).slice(0, 12) };
+      save(); toast("WHO items downloaded as context only");
+      ui.officialError = "";
+    } catch (e) {
+      ui.officialError = String((e && e.message) || e || "WHO request failed.");
+    }
+    ui.officialLoading = false; render();
+  }
 
   /* ---------- render & routing ---------- */
   let lastKey = "";
@@ -1473,6 +1791,83 @@
     "set-reset": () => { S.settings = { ...DEFAULT_SETTINGS }; save(); render(); toast("Default settings restored"); },
     "me-sub-go": (el) => { ui.meSub = el.dataset.v; go("me"); render(); window.scrollTo(0, 0); },
     "me-sub": (el) => { ui.meSub = el.dataset.v; render(); window.scrollTo(0, 0); },
+    "go-docs": () => { ui.meSub = "docs"; go("me"); render(); window.scrollTo(0, 0); },
+    "climate-fetch": (el) => { const t = S.trips.find((x) => x.id === el.dataset.id) || trip(); if (t) fetchLiveClimate(t); },
+    "official-fetch": () => fetchOfficialSources(),
+    "docs-apply-age": () => {
+      const d = ui.docs; if (!d || !d.result || !d.result.ageGroup) return;
+      S.profile.age = d.result.ageGroup; S.profileSet = true; save(); render(); toast("Age group updated from the document. Check it in Me.");
+    },
+    "docs-apply-vacc": () => {
+      const t = trip(), d = ui.docs; if (!t || !d || !d.result) return;
+      const sel = (d.result.vaccines || []).filter((v, i) => !(d.pick && d.pick.vacc && d.pick.vacc[i] === false));
+      if (!sel.length) return toast("No vaccines selected");
+      S.vacc[t.id] = S.vacc[t.id] || {};
+      sel.forEach((v) => { if (v.key) S.vacc[t.id][v.key] = "have"; });
+      save(); render(); toast(sel.length + " vaccine record(s) added. Check the dates against your card.");
+    },
+    "docs-apply-details": () => {
+      const t = trip(), d = ui.docs; if (!t || !d || !d.result) return;
+      const r = d.result, pk = d.pick || {};
+      const conds = (r.conditions || []).filter((_, i) => pk.cond && pk.cond[i]);
+      const meds = (r.medicines || []).filter((_, i) => pk.med && pk.med[i]);
+      if (!conds.length && !meds.length) return toast("No health details selected");
+      const b = briefStore(t.id);
+      const append = (cur, arr) => { const have = splitLines(cur); arr.forEach((x) => { if (!have.some((y) => y.toLowerCase() === String(x).toLowerCase())) have.push(x); }); return have.join("\n"); };
+      if (conds.length) b.conditions = append(b.conditions, conds);
+      if (meds.length) b.medicines = append(b.medicines, meds);
+      save(); render(); toast("Added to this trip's health details. Review them before generating a brief.");
+    },
+    "docs-clear": () => { ui.docs = null; render(); toast("Extracted text cleared from this screen"); },
+    "go-brief": () => { if (!trip()) return toast("Plan a trip first"); ui.meSub = null; ui.tripView = "brief"; go("trips"); render(); window.scrollTo(0, 0); },
+    "ask-chip": (el) => { ui.ask = el.dataset.q || ""; const inp = document.getElementById("askq"); if (inp) inp.value = ui.ask; const box = document.getElementById("askResults"); if (box) box.innerHTML = askResultsHtml(ui.ask); },
+    "ask-clear": () => { ui.ask = ""; const inp = document.getElementById("askq"); if (inp) inp.value = ""; const box = document.getElementById("askResults"); if (box) box.innerHTML = askResultsHtml(""); },
+    "ask-run": () => { const box = document.getElementById("askResults"); if (box) box.innerHTML = askResultsHtml(ui.ask); },
+    "ask-voice": () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return toast("Voice input is not available in this browser. Type instead.");
+      try {
+        const r = new SR(); r.lang = "en-IN"; r.interimResults = false; r.maxAlternatives = 1;
+        r.onresult = (ev) => { const txt = ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : ""; if (txt) { ui.ask = txt; const inp = document.getElementById("askq"); if (inp) inp.value = txt; const box = document.getElementById("askResults"); if (box) box.innerHTML = askResultsHtml(txt); } };
+        r.onerror = () => toast("Voice input stopped. You can type instead.");
+        r.start(); toast("Listening...");
+      } catch (e) { toast("Voice input is not available right now."); }
+    },
+    "journal-add": () => {
+      const t = trip(); if (!t) return toast("Plan a trip first");
+      const d = ensureJdraft(t.id);
+      const sym = (d.sym || []).slice(), note = String(d.note || "").trim();
+      if (!sym.length && !note) return toast("Tick a symptom or add a note first");
+      const entry = { id: "j" + Date.now(), date: String(d.date || today()).slice(0, 10), sym, note: note.slice(0, 500), flags: journalFlags(sym) };
+      const list = journalFor(t.id); list.unshift(entry); S.journal[t.id] = list.slice(0, 60);
+      ui.jdraft = { tripId: t.id, date: today(), sym: [], note: "" };
+      save(); render(); toast("Journal entry saved on this device");
+    },
+    "journal-del": (el) => {
+      const t = trip(); if (!t) return;
+      S.journal[t.id] = journalFor(t.id).filter((e) => e.id !== el.dataset.id);
+      save(); render(); toast("Entry deleted");
+    },
+    "assistant-summary": () => {
+      const t = trip(); if (!t) return toast("Plan a trip first");
+      const text = summaryText(t);
+      openSheet('<h2 id="sheetTitle">Visit summary</h2><p class="tiny muted" style="margin-top:8px">Generated on this device from app data and your own notes. Personal details appear only if you entered them. This is not a medical certificate.</p><textarea id="summaryTextOut" style="margin-top:10px;height:320px" readonly>' + esc(text) + '</textarea><div class="row" style="margin-top:10px"><button class="btn" data-act="copy-summary-text">Copy</button><button class="btn ghost" data-act="download-summary">Download .txt</button></div>');
+    },
+    "copy-summary-text": () => { const el = document.getElementById("summaryTextOut"); if (el) copy(el.value); },
+    "download-summary": () => {
+      const t = trip(); if (!t) return;
+      const el = document.getElementById("summaryTextOut");
+      const text = el ? el.value : summaryText(t);
+      try {
+        const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "YatraSwasthya-summary-" + String(t.depart || today()) + ".txt";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast("Summary downloaded");
+      } catch (e) { toast("Could not download. Use Copy instead."); }
+    },
     "me-back": () => { ui.meSub = null; render(); },
     vguide: (el) => { const v = C.vaccineRef.find((r) => r.key === el.dataset.k); if (v) openSheet(`<h2 id="sheetTitle">${esc(v.name)}</h2>${vaccineDetail(v)}<button class="btn ghost block" style="margin-top:14px" data-act="vguide-all" data-k="${v.key}">Open the full vaccine guide</button>`); },
     "vguide-all": (el) => { closeSheet(); ui.gq = ""; ui.gOpen = el.dataset.k; ui.meSub = "vguide"; go("me"); render(); setTimeout(() => { const d = document.getElementById("vg-" + el.dataset.k); if (d) d.scrollIntoView({ block: "start" }); }, 80); },
@@ -1524,6 +1919,7 @@
       const w = ui.wiz, id = "t-" + uid();
       S.trips.push({ id, stops: w.stops, depart: w.depart, ret: w.ret, type: w.type });
       S.profile = { ...S.profile, state: w.state, city: w.city, age: w.age, flags: w.flags };
+      S.profileSet = true;
       S.active = id; S.vacc[id] = {}; S.checks[id] = {};
       w.stops.forEach((s) => { if (!S.followed.includes(s.country)) S.followed.push(s.country); });
       save(); ui.wiz = null; ui.tripView = "dash"; render(); window.scrollTo(0, 0); toast("Plan ready. Alerts for these countries are followed.");
@@ -1554,6 +1950,19 @@
   };
   const ON = {
     gq: (el) => { ui.gq = el.value; const q = el.value.toLowerCase(); const box = document.getElementById("glist"); if (box) box.innerHTML = guideList(C.vaccineRef.filter((v) => !q || JSON.stringify(v).toLowerCase().includes(q))); },
+    docfile: (el) => { const f = el.files && el.files[0]; el.value = ""; if (f) runDocExtract(f); },
+    ask: (el) => { ui.ask = el.value; const box = document.getElementById("askResults"); if (box) box.innerHTML = askResultsHtml(el.value); },
+    jdate: (el) => { const t = trip(); if (!t) return; ensureJdraft(t.id).date = el.value; },
+    jnote: (el) => { const t = trip(); if (!t) return; ensureJdraft(t.id).note = el.value; },
+    jsym: (el) => { const t = trip(); if (!t) return; const d = ensureJdraft(t.id), k = el.dataset.k, i = d.sym.indexOf(k); if (el.checked && i < 0) d.sym.push(k); if (!el.checked && i >= 0) d.sym.splice(i, 1); },
+    "doc-pick": (el) => {
+      if (!ui.docs) return;
+      const kind = el.dataset.kind, i = Number(el.dataset.i);
+      if (!["vacc", "med", "cond"].includes(kind) || !Number.isFinite(i)) return;
+      ui.docs.pick = ui.docs.pick || { vacc: {}, med: {}, cond: {} };
+      ui.docs.pick[kind] = ui.docs.pick[kind] || {};
+      ui.docs.pick[kind][i] = !!el.checked;
+    },
     "set-t": (el) => { S.settings[el.dataset.k] = el.checked; save(); buzz(); render(); },
     import: (el) => {
       const f = el.files && el.files[0]; if (!f) return;
@@ -1608,8 +2017,8 @@
     const el = e.target.closest("[data-act]");
     if (el && ACT[el.dataset.act]) { e.preventDefault(); ACT[el.dataset.act](el, e); }
   });
-  document.addEventListener("input", (e) => { const el = e.target.closest("[data-on]"); if (!el || !ON[el.dataset.on]) return; if (["wiz-q", "cq", "prof", "em", "gq", "brief", "eval-score"].includes(el.dataset.on)) ON[el.dataset.on](el); });
-  document.addEventListener("change", (e) => { const el = e.target.closest("[data-on]"); if (!el || !ON[el.dataset.on]) return; if (!["wiz-q", "cq", "prof", "em", "gq", "brief", "eval-score"].includes(el.dataset.on)) ON[el.dataset.on](el); });
+  document.addEventListener("input", (e) => { const el = e.target.closest("[data-on]"); if (!el || !ON[el.dataset.on]) return; if (["wiz-q", "cq", "prof", "em", "gq", "brief", "eval-score", "ask"].includes(el.dataset.on)) ON[el.dataset.on](el); });
+  document.addEventListener("change", (e) => { const el = e.target.closest("[data-on]"); if (!el || !ON[el.dataset.on]) return; if (!["wiz-q", "cq", "prof", "em", "gq", "brief", "eval-score", "ask"].includes(el.dataset.on)) ON[el.dataset.on](el); });
   document.addEventListener("submit", (e) => {
     if (e.target.id !== "repForm") return;
     e.preventDefault();
