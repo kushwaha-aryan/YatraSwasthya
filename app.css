@@ -417,12 +417,14 @@ details.vg ul { margin: 0; padding-left: 18px; display: flex; flex-direction: co
 
 /* ===== Refined visual theme (Arqeno-inspired: warm, editorial, calm) ===== */
 :root {
-  --bg: #f7f6f3;
+  /* Light palette: near-white surfaces, cool neutral borders, dark readable ink. */
+  --bg: #f4f6f8;
   --surface: #ffffff;
-  --surface-2: #f3f1ec;
-  --ink: #121216;
-  --muted: #5a5a64;
-  --line: #e3e0d8;
+  --surface-2: #eef1f5;
+  --ink: #14171f;
+  --muted: #4c5560;
+  --line: #d7dde5;
+  --line-strong: #8b95a3;
   --accent: #2a45d8;
   --accent-ink: #ffffff;
   --accent-soft: #e9ecfb;
@@ -436,29 +438,35 @@ details.vg ul { margin: 0; padding-left: 18px; display: flex; flex-direction: co
   --risk: #2a5ea8;
   --risk-soft: #e7eef9;
   --grey: #5f6d73;
-  --grey-soft: #eceff0;
+  --grey-soft: #e7ebef;
   --good: #2c7a3f;
   --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
   --font-body: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
   --r: 16px;
-  --shadow-sm: 0 1px 2px rgba(18,18,22,0.04), 0 8px 24px rgba(18,18,22,0.04);
-  --shadow-md: 0 8px 30px rgba(18,18,22,0.08);
+  /* Deeper accent gradient in light mode so white labels stay AA across the card. */
+  --hero-grad: linear-gradient(135deg, color-mix(in srgb, var(--accent) 88%, #06171a) 0%, color-mix(in srgb, var(--accent) 96%, #06171a) 55%, color-mix(in srgb, var(--accent) 80%, #06171a) 100%);
+  --shadow-sm: 0 1px 2px rgba(18,18,22,0.05), 0 8px 24px rgba(18,18,22,0.06);
+  --shadow-md: 0 10px 32px rgba(18,18,22,0.10);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0f1115; --surface: #171922; --surface-2: #1e2130; --ink: #f1f1ee; --muted: #a6a8b3; --line: #2b2f40;
+    --line-strong: var(--line);
     --accent: #8fa2ff; --accent-ink: #0b102a; --accent-soft: #232845; --india: #f0a35f;
     --req: #ff8a80; --req-soft: #3a1c1a; --rec: #8fa2ff; --rec-soft: #232845; --warn: #ffd089; --warn-soft: #3b2f16;
     --risk: #8ab4ff; --risk-soft: #1c2940; --grey: #a8b4b8; --grey-soft: #273236; --good: #7fcf8f;
+    --hero-grad: linear-gradient(135deg, color-mix(in srgb, var(--accent) 92%, #000) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 70%, #fff) 140%);
     --shadow-sm: 0 1px 2px rgba(0,0,0,0.25), 0 10px 30px rgba(0,0,0,0.25);
     --shadow-md: 0 14px 40px rgba(0,0,0,0.35);
   }
 }
 :root[data-theme="dark"] {
   --bg: #0f1115; --surface: #171922; --surface-2: #1e2130; --ink: #f1f1ee; --muted: #a6a8b3; --line: #2b2f40;
+  --line-strong: var(--line);
   --accent: #8fa2ff; --accent-ink: #0b102a; --accent-soft: #232845; --india: #f0a35f;
   --req: #ff8a80; --req-soft: #3a1c1a; --rec: #8fa2ff; --rec-soft: #232845; --warn: #ffd089; --warn-soft: #3b2f16;
   --risk: #8ab4ff; --risk-soft: #1c2940; --grey: #a8b4b8; --grey-soft: #273236; --good: #7fcf8f;
+  --hero-grad: linear-gradient(135deg, color-mix(in srgb, var(--accent) 92%, #000) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 70%, #fff) 140%);
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.25), 0 10px 30px rgba(0,0,0,0.25);
   --shadow-md: 0 14px 40px rgba(0,0,0,0.35);
 }
@@ -467,7 +475,10 @@ details.vg ul { margin: 0; padding-left: 18px; display: flex; flex-direction: co
 :root[data-accent="indigo"] { --accent: #3949ab; --accent-soft: #e3e6f7; --rec: #3949ab; --rec-soft: #e3e6f7; }
 :root[data-accent="green"] { --accent: #2e7d32; --accent-soft: #e0f0e1; --rec: #2e7d32; --rec-soft: #e0f0e1; }
 :root[data-accent="rose"] { --accent: #ad1457; --accent-soft: #f8e1ea; --rec: #ad1457; --rec-soft: #f8e1ea; }
-:root[data-theme="dark"][data-accent="teal"], :root:not([data-theme])[data-accent="teal"] { }
+:root[data-theme="dark"][data-accent="teal"] { --accent: #4fc3bf; --accent-soft: #173a3b; --rec: #4fc3bf; --rec-soft: #173a3b; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme])[data-accent="teal"] { --accent: #4fc3bf; --accent-soft: #173a3b; --rec: #4fc3bf; --rec-soft: #173a3b; }
+}
 body {
   background:
     radial-gradient(1200px 500px at 100% -10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
@@ -646,8 +657,21 @@ code, .num, pre, .mono { font-family: "JetBrains Mono", ui-monospace, monospace;
 :root[data-theme="dark"] #bgfx .bg-layer.l3 { opacity: 0.18; }
 
 /* Slightly more glassy surfaces to let bg breathe */
-.card, .menu, details.grp { background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(6px); }
+.card, .menu, details.grp { background: color-mix(in srgb, var(--surface) 95%, transparent); backdrop-filter: blur(6px); }
 .hero, .hcard { backdrop-filter: none; }
+
+/* The glass .card surface above must not flatten the hero gradient: a white
+   surface under white hero text is what made the trip card unreadable. */
+.hero { background: var(--hero-grad); color: var(--accent-ink); }
+.hero .muted { opacity: 0.9; }
+.hero .btn:focus-visible { outline-color: currentColor; outline-offset: 3px; }
+.hero .btn.ghost:hover:not(:disabled) { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
+.hero [data-act="open-trip"] { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); }
+
+/* Form and interactive boundaries need a stronger edge than decorative dividers. */
+input[type="text"], input[type="date"], input[type="search"], select, textarea { border-color: var(--line-strong); }
+.btn:disabled { opacity: 0.55; box-shadow: none; }
+.btn:disabled:hover { transform: none; }
 #tabs { border-top-color: color-mix(in srgb, var(--line) 70%, transparent); }
 @media (min-width: 900px) { #tabs { border-right-color: color-mix(in srgb, var(--line) 70%, transparent); } }
 
@@ -664,3 +688,30 @@ code, .num, pre, .mono { font-family: "JetBrains Mono", ui-monospace, monospace;
   #bgfx .bg-layer { transform: none !important; }
   .reveal, .reveal.reveal-pending { opacity: 1 !important; transform: none !important; transition: none !important; }
 }
+
+
+/* AI chat */
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.chat-card{display:flex;flex-direction:column;gap:10px}
+.net-status{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:999px;padding:2px 9px;font-size:.74rem;font-weight:600;white-space:nowrap;color:var(--muted);background:var(--surface)}
+.net-status .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.net-status.on{color:var(--good);border-color:color-mix(in srgb,var(--good) 55%,var(--line))}
+.net-status.off{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.chat-log{display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto;padding:4px 2px;scroll-behavior:smooth}
+.chat-empty{padding:12px;border:1px dashed var(--line-strong);border-radius:12px;background:var(--surface-2);color:var(--ink)}
+.chat-msg{display:flex;flex-direction:column;max-width:92%}
+.chat-msg.me{align-self:flex-end}
+.chat-msg.ai{align-self:flex-start}
+.chat-bubble{padding:10px 12px;border-radius:14px;line-height:1.45;font-size:.95rem;white-space:normal;word-break:break-word;color:var(--ink)}
+.chat-msg.me .chat-bubble{background:var(--accent-soft,#e8f3f1);border:1px solid var(--line-strong);border-bottom-right-radius:4px}
+.chat-msg.ai .chat-bubble{background:var(--surface-2);border:1px solid var(--line-strong);border-bottom-left-radius:4px}
+.chat-compose{display:flex;gap:8px;align-items:flex-end}
+.chat-compose textarea{min-height:44px;max-height:140px;resize:vertical}
+.chat-srcs{margin-top:6px;font-size:.76rem;line-height:1.35;color:var(--muted)}
+.chat-src{display:inline-block;margin:2px 6px 0 0;color:var(--accent);text-decoration:none}
+.chat-src:hover{text-decoration:underline}
+.assess-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.assess-tag{font-size:.74rem;line-height:1.2;padding:4px 7px;border-radius:999px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--ink);cursor:pointer}
+.assess-tag:hover{border-color:var(--req);color:var(--req)}
+.assess-chat .chat-log{max-height:44vh}
+@media (max-width:640px){.chat-log{max-height:46vh}.chat-msg{max-width:100%}.assess-chat .chat-log{max-height:52vh}.assess-tags{gap:4px}}
